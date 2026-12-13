@@ -1,0 +1,132 @@
+# ---------------------------------------------------------------------------
+# Practica final - Arquitectura de Computadoras
+# Proxy nginx (DMZ) -> 3 replicas de API Flask (red interna) -> Redis aislado
+# Monitoreo con Uptime Kuma y contenedor de pruebas netshoot (DMZ)
+#
+# Las variables se leen del archivo .env (ver .env.example). El .env real
+# esta en .gitignore y nunca se sube al repositorio.
+# ---------------------------------------------------------------------------
+name: examen-final-arquitectura
+
+services:
+  # ---------------------------------------------------------------- proxy --
+  # Unico servicio junto con monitor que publica puertos hacia el host.
+  # Vive en dmz e interna porque es el punto de entrada a la API.
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "${PROXY_PORT:-8010}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - dmz
+      - interna
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  # ------------------------------------------------------------------ api --
+  # Imagen propia (api/Dockerfile). 3 replicas, sin puertos publicados.
+  # Limites por replica: 0.5 CPU y 256 MiB de memoria.
+  api:
+    build:
+      context: ./api
+    image: examen-final/api:1.0
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en el archivo .env}"
+    expose:
+      - "5000"
+    networks:
+      - interna
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      replicas: ${API_REPLICAS:-3}
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.10"
+          memory: 32M
+
+  # ---------------------------------------------------------------- redis --
+  # Solo en la red interna: sin puertos publicados, con contraseña.
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en el archivo .env}"
+      - --appendonly
+      - "yes"
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Debes definir REDIS_PASSWORD en el archivo .env}"
+    volumes:
+      - redis-data:/data
+    networks:
+      - interna
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  # -------------------------------------------------------------- monitor --
+  # Uptime Kuma en la DMZ: vigila la disponibilidad del proxy.
+  monitor:
+    image: louislam/uptime-kuma:1
+    ports:
+      - "${MONITOR_PORT:-3011}:3001"
+    volumes:
+      - uptime-kuma:/app/data
+    networks:
+      - dmz
+    depends_on:
+      - proxy
+    restart: unless-stopped
+
+  # -------------------------------------------------------------- cliente --
+  # Contenedor de pruebas de red (ping, curl, dig, nc...) solo en la DMZ.
+  cliente:
+    image: nicolaka/netshoot:latest
+    command: ["sleep", "infinity"]
+    networks:
+      - dmz
+    depends_on:
+      - proxy
+    restart: unless-stopped
+
+networks:
+  # DMZ: red bridge normal, es donde viven los servicios expuestos.
+  dmz:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DMZ_SUBNET:-172.1.20.0/24}
+
+  # Red interna: sin salida a Internet, solo api y redis.
+  interna:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${INTERNA_SUBNET:-172.1.10.0/24}
+
+volumes:
+  redis-data:
+  uptime-kuma:
