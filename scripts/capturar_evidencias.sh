@@ -65,7 +65,7 @@ sleep 15
   docker compose exec -T cliente ip -4 -o addr show scope global
   echo
   echo '$ docker compose exec cliente getent hosts redis   # no existe en la DMZ'
-  docker compose exec -T cliente sh -c 'getent hosts redis' || true
+  docker compose exec -T cliente sh -c 'getent hosts redis || echo "redis no existe en la red dmz"'
 } > "$OUT/05.txt" 2>&1
 
 {
@@ -83,8 +83,7 @@ sleep 15
   echo '$ ./scripts/carga.sh 20 60 &'
   echo '$ docker stats --no-stream $(docker compose ps -q api)'
   echo
-  echo 'NAME                              CPU %     MEM USAGE / LIMIT   MEM %'
-  cat /tmp/stats2.txt | tail -3
+  docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}' $(docker compose ps -q api)
   echo
   echo '$ docker inspect --format "{{.Name}} cpus={{.HostConfig.NanoCpus}} memoria={{.HostConfig.Memory}}" $(docker compose ps -q api)'
   docker inspect --format '{{.Name}} cpus={{.HostConfig.NanoCpus}} memoria={{.HostConfig.Memory}}' $(docker compose ps -q api)
