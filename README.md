@@ -105,8 +105,9 @@ docker compose ps
 curl -i http://localhost:8010/
 ```
 
-Panel de monitoreo: <http://localhost:3011> (usuario `admin`, contraseña definida al
-configurar Uptime Kuma).
+Panel de monitoreo: <http://localhost:3011> — usuario **`admin`**, contraseña
+**`ExamenFinal2026!`** (cuenta creada en la primera ejecución; cámbiala si publicas el
+stack fuera de tu equipo).
 
 Comandos útiles:
 
